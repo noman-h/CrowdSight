@@ -11,7 +11,7 @@ function Palacehome() {
   const [activewindow, setactivewindow] = useState('dashboard')
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
 
-    const palacename=localStorage.getItem('palacename')
+    const palacename=localStorage.getItem('palacename') || "palace";
 
   // Map window keys to clean display titles
   const titles = {

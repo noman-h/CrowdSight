@@ -16,7 +16,7 @@ function PalaceSidebar({ activewindow, setactivewindow, isMobileOpen, onMobileCl
     onMobileClose()
   }
 
-  const palacename=localStorage.getItem('palacename')
+  const palacename=localStorage.getItem('palacename') || "palace"
 
   return (
     <>

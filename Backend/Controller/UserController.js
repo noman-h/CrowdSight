@@ -1,4 +1,5 @@
 const users=require('../Model/UserModel')
+const palaces=require('../Model/PalaceModel')
 const bcrypt=require('bcrypt')
 const jwt=require('jsonwebtoken')
 const moment=require('moment')
@@ -39,21 +40,37 @@ exports.login=async (req,res)=>{
        return res.status(400).json({message:"bad request all field required"})
        }
 
-       const user=await users.findOne({email},{ username: 1, email: 1 ,theme:1,palaceid:1,adminid:1,role:1,password:1})
+       const userdetail=await users.findOne({email},{ username: 1, email: 1 ,theme:1,palaceid:1,adminid:1,role:1,password:1})
 
-       if(!user){
+       let palacename=null;
+       if(userdetail.palaceid){
+         const palace=await palaces.findById(userdetail.palaceid);
+         palacename=palace?.name
+       }
+
+       if(!userdetail){
         return res.status(404).json({message:"user not found"})
        }
        
 
-       const match=bcrypt.compareSync(password,user.password)
+       const match=bcrypt.compareSync(password,userdetail.password)
 
        if(!match){
          return res.status(401).json({message:"wrong password"})   
        }
 
+       const user={
+          username:userdetail?.username,
+          email:userdetail?.email,
+          theme:userdetail?.theme,
+         palaceid:userdetail?.palaceid,
+         adminid:userdetail?.adminid,
+         role:userdetail?.role
+       }
+       
+
        const token=jwt.sign({email},process.env.jwtsecretkey,{expiresIn:"1d"})
-       return res.status(200).json({message: "login succesfully",user,token})
+       return res.status(200).json({message: "login succesfully",user,token,palacename})
     }
     catch(err){
       console.log(err);

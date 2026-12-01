@@ -32,6 +32,7 @@ function Login() {
       localStorage.setItem('email',result?.data?.user?.email)
       localStorage.setItem('userid',result?.data?.user?.adminid || result?.data?.user?.palaceid || result?.data?.user?._id)
       localStorage.setItem('theme',result?.data?.user?.theme)
+      localStorage.setItem('palacename',result?.data?.palacename)
       localStorage.setItem('role',result?.data?.user?.role)
 
       const role=result?.data?.user?.role

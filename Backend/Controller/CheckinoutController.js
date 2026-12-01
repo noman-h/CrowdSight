@@ -1,51 +1,62 @@
-const checkins = require('../Model/CheckInOutModel')
-const qrs = require('../Model/QrModel')
-const palaces = require('../Model/PalaceModel')
+const checkins = require("../Model/CheckInOutModel");
+const qrs = require("../Model/QrModel");
+const palaces = require("../Model/PalaceModel");
 
 exports.scan = async (req, res) => {
   try {
-    const code = req.params.code?.trim()
-    const userid = req.user?._id
+    // Find the scanned code and the logged-in user.
+    const code = req.params.code?.trim();
+    const userid = req.user?._id;
 
     if (!code || !userid) {
-      return res.status(400).json({ message: 'A valid QR code is required.' })
+      return res.status(400).json({ message: "A valid QR code is required." });
     }
 
-    const qr = await qrs.findOne({ code })
+    const qr = await qrs.findOne({ code });
 
     if (!qr) {
-      return res.status(404).json({ message: 'QR code not found or invalid.' })
+      return res.status(404).json({ message: "QR code not found or invalid." });
     }
 
     if (!qr.activestatus) {
-      return res.status(403).json({ message: 'This QR code is currently inactive.' })
+      return res
+        .status(403)
+        .json({ message: "This QR code is currently inactive." });
     }
 
-    const palace = await palaces.findById(qr.palaceid)
+    const palace = await palaces.findById(qr.palaceid);
 
-    if (!palace || !palace.activestatus || palace.approvestatus !== 'approved') {
-      return res.status(403).json({ message: 'This palace is currently unavailable.' })
+    if (
+      !palace ||
+      !palace.activestatus ||
+      palace.approvestatus !== "approved"
+    ) {
+      return res
+        .status(403)
+        .json({ message: "This palace is currently unavailable." });
     }
 
     const activeCheckin = await checkins.findOne({
       userid,
-      status: 'checkedin',
+      status: "checkedin",
       checkouttime: null,
-    })
+    });
 
+    // Scanning again checks the user out of the same palace.
     if (activeCheckin) {
       if (String(activeCheckin.palaceid) !== String(qr.palaceid)) {
         return res.status(409).json({
-          message: 'You are already checked in at another palace. Check out there first.',
-        })
+          message:
+            "You are already checked in at another palace. Check out there first.",
+        });
       }
 
-      activeCheckin.checkouttime = new Date()
-      activeCheckin.status = 'checkedout'
-      await activeCheckin.save()
+      activeCheckin.checkouttime = new Date();
+      activeCheckin.status = "checkedout";
+      await activeCheckin.save();
 
       return res.status(200).json({
-        action: 'checkout',
+        action: "checkout",
         message: `Checked out from ${palace.name} successfully.`,
         checkin: activeCheckin,
         reviewContext: {
@@ -53,7 +64,7 @@ exports.scan = async (req, res) => {
           palaceid: palace._id,
           palaceName: palace.name,
         },
-      })
+      });
     }
 
     const checkin = await checkins.create({
@@ -61,80 +72,89 @@ exports.scan = async (req, res) => {
       qrid: qr._id,
       palaceid: qr.palaceid,
       checkintime: new Date(),
-      status: 'checkedin',
-    })
+      status: "checkedin",
+    });
 
     return res.status(201).json({
-      action: 'checkin',
+      action: "checkin",
       message: `Checked in at ${palace.name} successfully.`,
       checkin,
-    })
+    });
   } catch (err) {
-    return res.status(500).json({ message: 'Internal server error.' })
+    return res.status(500).json({ message: "Internal server error." });
   }
-}
+};
 
 exports.getMine = async (req, res) => {
   try {
-    const { fromdate, todate, status } = req.query
-    const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1)
-    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 10, 1), 100)
-    const match = { userid: req.user._id }
+    // Limit the number of records returned on each page.
+    const { fromdate, todate, status } = req.query;
+    const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(
+      Math.max(Number.parseInt(req.query.limit, 10) || 10, 1),
+      100,
+    );
+    const match = { userid: req.user._id };
 
-    if (status && status !== 'all') {
-      if (!['checkedin', 'checkedout'].includes(status)) {
-        return res.status(400).json({ message: 'Invalid check-in status.' })
+    if (status && status !== "all") {
+      if (!["checkedin", "checkedout"].includes(status)) {
+        return res.status(400).json({ message: "Invalid check-in status." });
       }
-      match.status = status
+      match.status = status;
     }
 
     if (fromdate || todate) {
-      match.checkintime = {}
+      match.checkintime = {};
     }
 
     if (fromdate) {
-      const startDate = new Date(fromdate)
+      const startDate = new Date(fromdate);
       if (Number.isNaN(startDate.getTime())) {
-        return res.status(400).json({ message: 'Invalid from date.' })
+        return res.status(400).json({ message: "Invalid from date." });
       }
-      startDate.setHours(0, 0, 0, 0)
-      match.checkintime.$gte = startDate
+      startDate.setHours(0, 0, 0, 0);
+      match.checkintime.$gte = startDate;
     }
 
     if (todate) {
-      const endDate = new Date(todate)
+      const endDate = new Date(todate);
       if (Number.isNaN(endDate.getTime())) {
-        return res.status(400).json({ message: 'Invalid to date.' })
+        return res.status(400).json({ message: "Invalid to date." });
       }
-      endDate.setHours(23, 59, 59, 999)
-      match.checkintime.$lte = endDate
+      endDate.setHours(23, 59, 59, 999);
+      match.checkintime.$lte = endDate;
     }
 
+    // Database pipeline steps filter and join the related records in order.
     const pipeline = [
       { $match: match },
       {
         $lookup: {
-          from: 'palaces',
-          localField: 'palaceid',
-          foreignField: '_id',
-          as: 'palace',
+          from: "palaces",
+          localField: "palaceid",
+          foreignField: "_id",
+          as: "palace",
         },
       },
-      { $unwind: { path: '$palace', preserveNullAndEmptyArrays: true } },
+      { $unwind: { path: "$palace", preserveNullAndEmptyArrays: true } },
       {
         $lookup: {
-          from: 'palacereviews',
-          localField: '_id',
-          foreignField: 'checkinid',
-          as: 'review',
+          from: "palacereviews",
+          localField: "_id",
+          foreignField: "checkinid",
+          as: "review",
         },
       },
-      { $unwind: { path: '$review', preserveNullAndEmptyArrays: true } },
-      { $sort: { checkintime: req.query.sort === 'oldest' ? 1 : -1 } },
-    ]
+      { $unwind: { path: "$review", preserveNullAndEmptyArrays: true } },
+      { $sort: { checkintime: req.query.sort === "oldest" ? 1 : -1 } },
+    ];
 
-    const countResult = await checkins.aggregate([...pipeline, { $count: 'totalcount' }])
-    const totalcount = countResult[0]?.totalcount || 0
+    // Count all matching records before applying pagination.
+    const countResult = await checkins.aggregate([
+      ...pipeline,
+      { $count: "totalcount" },
+    ]);
+    const totalcount = countResult[0]?.totalcount || 0;
 
     pipeline.push(
       { $skip: (page - 1) * limit },
@@ -144,92 +164,100 @@ exports.getMine = async (req, res) => {
           checkintime: 1,
           checkouttime: 1,
           status: 1,
-          'palace._id': 1,
-          'palace.name': 1,
-          'palace.address': 1,
-          'review._id': 1,
-          'review.rating': 1,
-          'review.description': 1,
-          'review.createdAt': 1,
-          'review.updatedAt': 1,
+          "palace._id": 1,
+          "palace.name": 1,
+          "palace.address": 1,
+          "review._id": 1,
+          "review.rating": 1,
+          "review.description": 1,
+          "review.createdAt": 1,
+          "review.updatedAt": 1,
         },
       },
-    )
+    );
 
-    const result = await checkins.aggregate(pipeline)
-    return res.status(200).json({ result, totalcount })
+    const result = await checkins.aggregate(pipeline);
+    return res.status(200).json({ result, totalcount });
   } catch (err) {
-    console.error('Error loading user check-ins:', err)
-    return res.status(500).json({ message: 'Internal server error.' })
+    console.error("Error loading user check-ins:", err);
+    return res.status(500).json({ message: "Internal server error." });
   }
-}
-
+};
 
 exports.getall = async (req, res) => {
   try {
-    const { search, sort, fromdate, todate } = req.query
-    const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1)
-    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 10, 1), 5000)
+    const { search, sort, fromdate, todate } = req.query;
+    const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(
+      Math.max(Number.parseInt(req.query.limit, 10) || 10, 1),
+      5000,
+    );
 
+    // Join check-ins with user and palace information.
     const pipeline = [
       {
         $lookup: {
-          from: 'users',
-          localField: 'userid',
-          foreignField: '_id',
-          as: 'userid',
+          from: "users",
+          localField: "userid",
+          foreignField: "_id",
+          as: "userid",
         },
       },
-      { $unwind: '$userid' },
+      { $unwind: "$userid" },
       {
         $lookup: {
-          from: 'palaces',
-          localField: 'palaceid',
-          foreignField: '_id',
-          as: 'palaceid',
+          from: "palaces",
+          localField: "palaceid",
+          foreignField: "_id",
+          as: "palaceid",
         },
       },
-      { $unwind: '$palaceid' },
-    ]
+      { $unwind: "$palaceid" },
+    ];
 
-    if (req.user.role === 'admin') {
+    // Restrict the results to the current admin or palace.
+    if (req.user.role === "admin") {
       if (!req.user.adminid) {
-        return res.status(403).json({ message: 'Admin profile not found.' })
+        return res.status(403).json({ message: "Admin profile not found." });
       }
-      pipeline.push({ $match: { 'palaceid.adminid': req.user.adminid } })
+      pipeline.push({ $match: { "palaceid.adminid": req.user.adminid } });
     }
 
-    if (req.user.role === 'palace') {
+    if (req.user.role === "palace") {
       if (!req.user.palaceid) {
-        return res.status(403).json({ message: 'Palace profile not found.' })
+        return res.status(403).json({ message: "Palace profile not found." });
       }
-      pipeline.push({ $match: { 'palaceid._id': req.user.palaceid } })
+      pipeline.push({ $match: { "palaceid._id": req.user.palaceid } });
     }
 
     if (fromdate) {
-      const startDate = new Date(fromdate)
+      const startDate = new Date(fromdate);
       if (Number.isNaN(startDate.getTime())) {
-        return res.status(400).json({ message: 'Invalid from date.' })
+        return res.status(400).json({ message: "Invalid from date." });
       }
-      startDate.setHours(0, 0, 0, 0)
-      pipeline.push({ $match: { checkintime: { $gte: startDate } } })
+      startDate.setHours(0, 0, 0, 0);
+      pipeline.push({ $match: { checkintime: { $gte: startDate } } });
     }
 
     if (todate) {
-      const lastDate = new Date(todate)
+      const lastDate = new Date(todate);
       if (Number.isNaN(lastDate.getTime())) {
-        return res.status(400).json({ message: 'Invalid to date.' })
+        return res.status(400).json({ message: "Invalid to date." });
       }
-      lastDate.setHours(23, 59, 59, 999)
-      pipeline.push({ $match: { checkintime: { $lte: lastDate } } })
+      lastDate.setHours(23, 59, 59, 999);
+      pipeline.push({ $match: { checkintime: { $lte: lastDate } } });
     }
 
     if (search?.trim()) {
-      const escapedSearch = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      pipeline.push({ $match: { 'userid.name': { $regex: escapedSearch, $options: 'i' } } })
+      const escapedSearch = search
+        .trim()
+        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      pipeline.push({
+        $match: { "userid.name": { $regex: escapedSearch, $options: "i" } },
+      });
     }
 
-    pipeline.push({ $sort: { checkintime: sort === 'oldest' ? 1 : -1 } })
+    pipeline.push({ $sort: { checkintime: sort === "oldest" ? 1 : -1 } });
 
     pipeline.push({
       $project: {
@@ -237,160 +265,230 @@ exports.getall = async (req, res) => {
         checkouttime: 1,
         status: 1,
         createdAt: 1,
-        'userid._id': 1,
-        'userid.name': 1,
-        'userid.email': 1,
-        'userid.phone': 1,
-        'palaceid._id': 1,
-        'palaceid.name': 1,
-        'palaceid.adminid': 1,
+        "userid._id": 1,
+        "userid.name": 1,
+        "userid.email": 1,
+        "userid.phone": 1,
+        "palaceid._id": 1,
+        "palaceid.name": 1,
+        "palaceid.adminid": 1,
       },
-    })
+    });
 
-    const countDocument = await checkins.aggregate([...pipeline, { $count: 'totalcount' }])
-    const totalcount = countDocument[0]?.totalcount || 0
-    const skip = (page - 1) * limit
-    pipeline.push({ $skip: skip }, { $limit: limit })
+    const countDocument = await checkins.aggregate([
+      ...pipeline,
+      { $count: "totalcount" },
+    ]);
+    const totalcount = countDocument[0]?.totalcount || 0;
+    const skip = (page - 1) * limit;
+    pipeline.push({ $skip: skip }, { $limit: limit });
 
-    const result = await checkins.aggregate(pipeline)
-    return res.status(200).json({ result, totalcount })
+    const result = await checkins.aggregate(pipeline);
+    return res.status(200).json({ result, totalcount });
   } catch (err) {
-    console.error('Error loading check-ins:', err)
-    return res.status(500).json({ message: 'Internal server error.' })
+    console.error("Error loading check-ins:", err);
+    return res.status(500).json({ message: "Internal server error." });
   }
-}
+};
 
 function toDateKey(date) {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
+  // Format a date as YYYY-MM-DD for matching daily counts.
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
 function formatHour(hour) {
-  const displayHour = hour % 12 || 12
-  return `${displayHour} ${hour < 12 ? 'AM' : 'PM'}`
+  const displayHour = hour % 12 || 12;
+  return `${displayHour} ${hour < 12 ? "AM" : "PM"}`;
 }
 
 function analysePeriod(visits, days, rangeEnd) {
-  const rangeStart = new Date(rangeEnd)
-  rangeStart.setDate(rangeEnd.getDate() - (days - 1))
-  rangeStart.setHours(0, 0, 0, 0)
-  const hourly = Array.from({ length: 24 }, (_, hour) => ({
-    hour,
-    label: formatHour(hour),
-    crowdTotal: 0,
-    averageCrowd: 0,
-    arrivals: 0,
-  }))
-  let totalCheckins = 0
+  const rangeStart = new Date(rangeEnd);
+  rangeStart.setDate(rangeEnd.getDate() - (days - 1));
+  rangeStart.setHours(0, 0, 0, 0);
+  // Start with an empty count for each hour of the day.
+  const hourly = [];
+  for (let hour = 0; hour < 24; hour++) {
+    hourly.push({
+      hour: hour,
+      label: formatHour(hour),
+      crowdTotal: 0,
+      averageCrowd: 0,
+      arrivals: 0,
+    });
+  }
+  let totalCheckins = 0;
 
-  visits.forEach((visit) => {
-    const visitStart = new Date(visit.checkintime)
-    const visitEnd = visit.checkouttime ? new Date(visit.checkouttime) : rangeEnd
+  for (const visit of visits) {
+    const visitStart = new Date(visit.checkintime);
+    const visitEnd = visit.checkouttime
+      ? new Date(visit.checkouttime)
+      : rangeEnd;
 
     if (visitStart >= rangeStart && visitStart <= rangeEnd) {
-      hourly[visitStart.getHours()].arrivals += 1
-      totalCheckins += 1
+      hourly[visitStart.getHours()].arrivals += 1;
+      totalCheckins += 1;
     }
 
-    const overlapStart = new Date(Math.max(visitStart.getTime(), rangeStart.getTime()))
-    const overlapEnd = new Date(Math.min(visitEnd.getTime(), rangeEnd.getTime()))
-    if (overlapStart >= overlapEnd) return
+    const overlapStart = new Date(
+      Math.max(visitStart.getTime(), rangeStart.getTime()),
+    );
+    const overlapEnd = new Date(
+      Math.min(visitEnd.getTime(), rangeEnd.getTime()),
+    );
+    // Skip visits that do not overlap the requested period.
+    if (overlapStart >= overlapEnd) continue;
 
-    const cursor = new Date(overlapStart)
-    cursor.setMinutes(0, 0, 0)
+    // Count this visit in every hour it overlaps.
+    const cursor = new Date(overlapStart);
+    cursor.setMinutes(0, 0, 0);
     while (cursor < overlapEnd) {
-      hourly[cursor.getHours()].crowdTotal += 1
-      cursor.setHours(cursor.getHours() + 1)
+      hourly[cursor.getHours()].crowdTotal += 1;
+      cursor.setHours(cursor.getHours() + 1);
     }
-  })
+  }
 
-  hourly.forEach((item) => {
-    item.averageCrowd = Number((item.crowdTotal / days).toFixed(days >= 30 ? 2 : 1))
-    delete item.crowdTotal
-  })
+  for (const item of hourly) {
+    item.averageCrowd = Number(
+      (item.crowdTotal / days).toFixed(days >= 30 ? 2 : 1),
+    );
+    delete item.crowdTotal;
+  }
 
-  const hoursWithVisits = hourly.filter((item) => item.arrivals > 0 || item.averageCrowd > 0)
+  // Compare only hours that have arrivals or an average crowd.
+  const hoursWithVisits = hourly.filter(
+    (item) => item.arrivals > 0 || item.averageCrowd > 0,
+  );
   const bestTime = hoursWithVisits.length
-    ? [...hoursWithVisits].sort((left, right) => left.averageCrowd - right.averageCrowd || left.arrivals - right.arrivals)[0]
-    : null
+    ? [...hoursWithVisits].sort(
+        (left, right) =>
+          left.averageCrowd - right.averageCrowd ||
+          left.arrivals - right.arrivals,
+      )[0]
+    : null;
   const peakTime = hoursWithVisits.length
-    ? [...hoursWithVisits].sort((left, right) => right.averageCrowd - left.averageCrowd || right.arrivals - left.arrivals)[0]
-    : null
+    ? [...hoursWithVisits].sort(
+        (left, right) =>
+          right.averageCrowd - left.averageCrowd ||
+          right.arrivals - left.arrivals,
+      )[0]
+    : null;
 
-  return { days, totalCheckins, hourly, bestTime, peakTime }
+  return { days, totalCheckins, hourly, bestTime, peakTime };
 }
 
 exports.getCrowdAnalytics = async (req, res) => {
   try {
-    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
+    // Ask caches not to store this response so the crowd data stays fresh.
+    res.set(
+      "Cache-Control",
+      "no-store, no-cache, must-revalidate, proxy-revalidate",
+    );
 
-    const palace = await palaces.findOne({
-      _id: req.params.palaceid,
-      activestatus: true,
-      approvestatus: 'approved',
-    }).select('_id')
+    const palace = await palaces
+      .findOne({
+        _id: req.params.palaceid,
+        activestatus: true,
+        approvestatus: "approved",
+      })
+      .select("_id");
 
     if (!palace) {
-      return res.status(404).json({ message: 'Palace not found or unavailable.' })
+      return res
+        .status(404)
+        .json({ message: "Palace not found or unavailable." });
     }
 
-    const requestedDays = Number.parseInt(req.query.days, 10)
-    const periodDays = [7, 30, 180].includes(requestedDays) ? requestedDays : 7
-    const rangeEnd = new Date()
-    const rangeStart = new Date(rangeEnd)
-    rangeStart.setDate(rangeEnd.getDate() - (periodDays - 1))
-    rangeStart.setHours(0, 0, 0, 0)
-    const yearlyRangeStart = new Date(rangeEnd)
-    yearlyRangeStart.setDate(rangeEnd.getDate() - 364)
-    yearlyRangeStart.setHours(0, 0, 0, 0)
+    const requestedDays = Number.parseInt(req.query.days, 10);
 
+    const periodDays = [7, 30, 180].includes(requestedDays) ? requestedDays : 7;
+
+    const rangeEnd = new Date();
+
+    const rangeStart = new Date(rangeEnd);
+
+    rangeStart.setDate(rangeEnd.getDate() - (periodDays - 1));
+    rangeStart.setHours(0, 0, 0, 0);
+
+    const yearlyRangeStart = new Date(rangeEnd);
+
+    yearlyRangeStart.setDate(rangeEnd.getDate() - 364);
+    yearlyRangeStart.setHours(0, 0, 0, 0);
+
+    // Run both independent database queries at the same time.
     const [currentCrowd, visits] = await Promise.all([
       checkins.countDocuments({
         palaceid: palace._id,
-        status: 'checkedin',
+        status: "checkedin",
         checkouttime: null,
       }),
-      checkins.find({
-        palaceid: palace._id,
-        checkintime: { $lte: rangeEnd },
-        $or: [
-          { checkouttime: { $gte: yearlyRangeStart } },
-          { checkouttime: null },
-        ],
-      }).select('checkintime checkouttime status').lean(),
-    ])
+      checkins
+        .find({
+          palaceid: palace._id,
+          checkintime: { $lte: rangeEnd },
+          $or: [
+            { checkouttime: { $gte: yearlyRangeStart } },
+            { checkouttime: null },
+          ],
+        })
+        .select("checkintime checkouttime status")
+        .lean(),
+    ]);
 
-    const daily = Array.from({ length: periodDays }, (_, index) => {
-      const date = new Date(rangeStart)
-      date.setDate(rangeStart.getDate() + index)
-      return {
-        key: toDateKey(date),
-        label: periodDays === 7
-          ? date.toLocaleDateString('en-US', { weekday: 'short' })
-          : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-        checkins: 0,
+    // Create an entry for each day, starting with zero check-ins.
+    const daily = [];
+    for (let index = 0; index < periodDays; index++) {
+      const date = new Date(rangeStart);
+      date.setDate(rangeStart.getDate() + index);
+
+      let label;
+      if (periodDays === 7) {
+        label = date.toLocaleDateString("en-US", { weekday: "short" });
+      } else {
+        label = date.toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+        });
       }
-    })
-    const dailyByKey = new Map(daily.map((item) => [item.key, item]))
 
-    visits.forEach((visit) => {
-      const visitStart = new Date(visit.checkintime)
-      const checkinDay = dailyByKey.get(toDateKey(visitStart))
-      if (checkinDay) checkinDay.checkins += 1
-    })
+      daily.push({
+        key: toDateKey(date),
+        label: label,
+        checkins: 0,
+      });
+    }
+    // Map each date key to its entry so we can find it quickly.
+    const dailyByKey = new Map();
+    for (const day of daily) {
+      dailyByKey.set(day.key, day);
+    }
 
-    const weeklyAnalysis = analysePeriod(visits, 7, rangeEnd)
-    const monthlyAnalysis = analysePeriod(visits, 30, rangeEnd)
-    const sixMonthAnalysis = analysePeriod(visits, 180, rangeEnd)
-    const yearlyAnalysis = analysePeriod(visits, 365, rangeEnd)
-    const selectedAnalysis = periodDays === 30
-      ? monthlyAnalysis
-      : periodDays === 180
-        ? sixMonthAnalysis
-        : weeklyAnalysis
-    const totalCheckins = selectedAnalysis.totalCheckins
+    for (const visit of visits) {
+      const visitStart = new Date(visit.checkintime);
+      const checkinDay = dailyByKey.get(toDateKey(visitStart));
+      if (checkinDay) {
+        checkinDay.checkins += 1;
+      }
+    }
+
+    const weeklyAnalysis = analysePeriod(visits, 7, rangeEnd);
+
+    const monthlyAnalysis = analysePeriod(visits, 30, rangeEnd);
+
+    const sixMonthAnalysis = analysePeriod(visits, 180, rangeEnd);
+
+    const yearlyAnalysis = analysePeriod(visits, 365, rangeEnd);
+
+    let selectedAnalysis = weeklyAnalysis;
+    if (periodDays === 30) {
+      selectedAnalysis = monthlyAnalysis;
+    } else if (periodDays === 180) {
+      selectedAnalysis = sixMonthAnalysis;
+    }
+
+    const totalCheckins = selectedAnalysis.totalCheckins;
 
     return res.status(200).json({
       currentCrowd,
@@ -414,12 +512,12 @@ exports.getCrowdAnalytics = async (req, res) => {
         yearly: yearlyAnalysis.totalCheckins,
       },
       lastUpdated: new Date(),
-    })
+    });
   } catch (err) {
-    if (err?.name === 'CastError') {
-      return res.status(400).json({ message: 'Invalid palace id.' })
+    if (err?.name === "CastError") {
+      return res.status(400).json({ message: "Invalid palace id." });
     }
-    console.error('Error loading public crowd analytics:', err)
-    return res.status(500).json({ message: 'Internal server error.' })
+    console.error("Error loading public crowd analytics:", err);
+    return res.status(500).json({ message: "Internal server error." });
   }
-}
+};

@@ -1,4 +1,3 @@
-const { json } = require('express');
 const {Jimp} =require('jimp')
 
 const cloudinary = require('cloudinary').v2;
